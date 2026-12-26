@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   notify:
+    name: Notify Discord
     runs-on: ubuntu-latest
 
     steps:
@@ -30,7 +31,7 @@ jobs:
           import os
           import urllib.request
 
-          webhook = os.environ["WEBHOOK_URL"]
+          webhook = os.environ.get("WEBHOOK_URL")
           action = os.environ["ACTION"]
           title = os.environ["ISSUE_TITLE"]
           number = os.environ["ISSUE_NUMBER"]
@@ -44,12 +45,12 @@ jobs:
 
           if action == "opened":
               heading = "🐛 NEW BUG REPORTED"
-              description = "A new issue has been reported."
+              description = "A new issue has been reported in NewsHives."
               color = 15158332
 
           elif action == "closed":
               if reason == "completed":
-                  heading = "✅ BUG FIXED"
+                  heading = "✅ ISSUE RESOLVED"
                   description = "This issue has been marked as completed."
                   color = 3066993
               elif reason == "not_planned":
@@ -70,7 +71,7 @@ jobs:
               raise SystemExit("Unsupported issue action.")
 
           payload = {
-              "username": "TalentRoute GitHub Bot",
+              "username": "NewsHives GitHub Bot",
               "embeds": [{
                   "title": heading,
                   "description": description,
@@ -93,7 +94,9 @@ jobs:
                       }
                   ],
                   "url": url,
-                  "footer": {"text": "TalentRoute • GitHub Issue Tracker"}
+                  "footer": {
+                      "text": "NewsHives • GitHub Issue Tracker"
+                  }
               }]
           }
 
