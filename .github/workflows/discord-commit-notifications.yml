@@ -70,7 +70,6 @@ jobs:
 
           payload = {
               "username": "Miss Commita",
-              "avatar_url": "YOUR_MISS_COMMITA_AVATAR_URL",
               "embeds": [{
                   "title": "🚀 NEW COMMITS PUSHED",
                   "description": "\n\n".join(entries)[:4000],
