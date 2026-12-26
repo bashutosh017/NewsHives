@@ -1,5 +1,5 @@
 
-name: Mr. Bug Hunter - Issue Notifications
+name: Captain Bug Hunter - Issue Notifications
 
 on:
   issues:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   notify:
-    name: Mr. Bug Hunter Discord Notification
+    name: Captain Bug Hunter Discord Notification
     runs-on: ubuntu-latest
 
     steps:
@@ -76,7 +76,7 @@ jobs:
               raise SystemExit("Unsupported issue action.")
 
           payload = {
-              "username": "Mr. Bug Hunter",
+              "username": "Captain Bug Hunter",
               "embeds": [{
                   "title": heading,
                   "description": description,
@@ -100,7 +100,7 @@ jobs:
                   ],
                   "url": url,
                   "footer": {
-                      "text": "Mr. Bug Hunter • NewsHives Issue Tracker"
+                      "text": "Captain Bug Hunter • NewsHives Issue Tracker"
                   }
               }],
               "allowed_mentions": {
@@ -123,7 +123,7 @@ jobs:
                   request, timeout=15
               ) as response:
                   print(
-                      "Mr. Bug Hunter notification sent:",
+                      "Captain Bug Hunter notification sent:",
                       response.status
                   )
 
