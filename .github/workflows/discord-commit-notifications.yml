@@ -1,5 +1,5 @@
 
-name: Miss Commita - NewsHives Commit Notifications
+name: Miss Commita - Commit Notifications
 
 on:
   push:
@@ -9,11 +9,11 @@ permissions:
 
 jobs:
   notify:
-    name: Notify Discord via Miss Commita
+    name: Miss Commita Discord Notification
     runs-on: ubuntu-latest
 
     steps:
-      - name: Send commit details
+      - name: Send commit notification as Miss Commita
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_COMMIT_WEBHOOK }}
           COMMITS_JSON: ${{ toJson(github.event.commits) }}
@@ -31,7 +31,7 @@ jobs:
           webhook = os.environ.get("WEBHOOK_URL")
 
           if not webhook:
-              raise SystemExit("Missing DISCORD_COMMIT_WEBHOOK secret.")
+              raise SystemExit("Missing Discord webhook secret.")
 
           commits = json.loads(os.environ["COMMITS_JSON"])
 
@@ -70,6 +70,7 @@ jobs:
 
           payload = {
               "username": "Miss Commita",
+              "avatar_url": "YOUR_MISS_COMMITA_AVATAR_URL",
               "embeds": [{
                   "title": "🚀 NEW COMMITS PUSHED",
                   "description": "\n\n".join(entries)[:4000],
@@ -106,5 +107,5 @@ jobs:
           )
 
           with urllib.request.urlopen(request, timeout=15) as response:
-              print("Miss Commita notification sent:", response.status)
+              print("Miss Commita sent notification:", response.status)
           PY
