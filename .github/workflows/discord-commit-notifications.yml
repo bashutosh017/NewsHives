@@ -1,0 +1,110 @@
+
+name: Miss Commita - NewsHives Commit Notifications
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Notify Discord via Miss Commita
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send commit details
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_COMMIT_WEBHOOK }}
+          COMMITS_JSON: ${{ toJson(github.event.commits) }}
+          BRANCH: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          PUSHER: ${{ github.event.pusher.name }}
+          COMPARE_URL: ${{ github.event.compare }}
+
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          webhook = os.environ.get("WEBHOOK_URL")
+
+          if not webhook:
+              raise SystemExit("Missing DISCORD_COMMIT_WEBHOOK secret.")
+
+          commits = json.loads(os.environ["COMMITS_JSON"])
+
+          if not commits:
+              print("No commits found.")
+              raise SystemExit(0)
+
+          branch = os.environ["BRANCH"]
+          repository = os.environ["REPOSITORY"]
+          pusher = os.environ.get("PUSHER", "Unknown")
+          compare_url = os.environ.get("COMPARE_URL", "")
+
+          entries = []
+
+          for commit in commits[:8]:
+              message = commit.get("message", "No commit message")
+              parts = message.split("\n", 1)
+
+              title = parts[0].strip()
+              description = parts[1].strip() if len(parts) > 1 else ""
+
+              author = commit.get("author", {}).get("name", "Unknown")
+              sha = commit.get("id", "")[:7]
+              url = commit.get("url", "")
+
+              entry = (
+                  f"**{title}**\n"
+                  f"👤 Author: {author}\n"
+                  f"🔗 [View commit `{sha}`]({url})"
+              )
+
+              if description:
+                  entry += f"\n{description[:400]}"
+
+              entries.append(entry)
+
+          payload = {
+              "username": "Miss Commita",
+              "embeds": [{
+                  "title": "🚀 NEW COMMITS PUSHED",
+                  "description": "\n\n".join(entries)[:4000],
+                  "color": 5793266,
+                  "fields": [
+                      {
+                          "name": "📦 Repository",
+                          "value": repository,
+                          "inline": True
+                      },
+                      {
+                          "name": "🌿 Branch",
+                          "value": branch,
+                          "inline": True
+                      },
+                      {
+                          "name": "👤 Pushed by",
+                          "value": pusher,
+                          "inline": True
+                      }
+                  ],
+                  "url": compare_url,
+                  "footer": {
+                      "text": "Miss Commita • NewsHives Commit Tracker"
+                  }
+              }]
+          }
+
+          request = urllib.request.Request(
+              webhook,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+
+          with urllib.request.urlopen(request, timeout=15) as response:
+              print("Miss Commita notification sent:", response.status)
+          PY
