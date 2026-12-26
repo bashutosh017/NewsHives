@@ -1,5 +1,5 @@
 
-name: Discord Issue Notifications
+name: Mr. Bug Hunter - Issue Notifications
 
 on:
   issues:
@@ -10,11 +10,11 @@ permissions:
 
 jobs:
   notify:
-    name: Notify Discord
+    name: Mr. Bug Hunter Discord Notification
     runs-on: ubuntu-latest
 
     steps:
-      - name: Send Discord notification
+      - name: Send issue notification
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_BUG_WEBHOOK }}
           ACTION: ${{ github.event.action }}
@@ -30,8 +30,9 @@ jobs:
           import json
           import os
           import urllib.request
+          import urllib.error
 
-          webhook = os.environ.get("WEBHOOK_URL")
+          webhook = os.environ.get("WEBHOOK_URL", "").strip()
           action = os.environ["ACTION"]
           title = os.environ["ISSUE_TITLE"]
           number = os.environ["ISSUE_NUMBER"]
@@ -41,7 +42,9 @@ jobs:
           reason = os.environ.get("STATE_REASON", "")
 
           if not webhook:
-              raise SystemExit("Discord webhook secret is missing.")
+              raise SystemExit(
+                  "ERROR: DISCORD_BUG_WEBHOOK secret is missing."
+              )
 
           if action == "opened":
               heading = "🐛 NEW BUG REPORTED"
@@ -53,10 +56,12 @@ jobs:
                   heading = "✅ ISSUE RESOLVED"
                   description = "This issue has been marked as completed."
                   color = 3066993
+
               elif reason == "not_planned":
                   heading = "⚪ ISSUE CLOSED — NOT PLANNED"
                   description = "This issue was closed without a planned fix."
                   color = 9807270
+
               else:
                   heading = "🔒 ISSUE CLOSED"
                   description = "This issue has been closed."
@@ -71,42 +76,67 @@ jobs:
               raise SystemExit("Unsupported issue action.")
 
           payload = {
-              "username": "NewsHives GitHub Bot",
+              "username": "Mr. Bug Hunter",
               "embeds": [{
                   "title": heading,
                   "description": description,
                   "color": color,
                   "fields": [
                       {
-                          "name": "Issue",
-                          "value": f"#{number} — {title}",
+                          "name": "🐛 Issue",
+                          "value": f"#{number} — {title[:900]}",
                           "inline": False
                       },
                       {
-                          "name": "Reported by",
+                          "name": "📝 Reported by",
                           "value": author,
                           "inline": True
                       },
                       {
-                          "name": "Action by",
+                          "name": "⚡ Action by",
                           "value": actor,
                           "inline": True
                       }
                   ],
                   "url": url,
                   "footer": {
-                      "text": "NewsHives • GitHub Issue Tracker"
+                      "text": "Mr. Bug Hunter • NewsHives Issue Tracker"
                   }
-              }]
+              }],
+              "allowed_mentions": {
+                  "parse": []
+              }
           }
 
           request = urllib.request.Request(
               webhook,
               data=json.dumps(payload).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "NewsHives-Mr-Bug-Hunter/1.0"
+              },
               method="POST"
           )
 
-          with urllib.request.urlopen(request, timeout=15) as response:
-              print("Discord notification sent:", response.status)
+          try:
+              with urllib.request.urlopen(
+                  request, timeout=15
+              ) as response:
+                  print(
+                      "Mr. Bug Hunter notification sent:",
+                      response.status
+                  )
+
+          except urllib.error.HTTPError as error:
+              print("Discord HTTP Error:", error.code)
+              print(
+                  "Discord response:",
+                  error.read().decode("utf-8", errors="replace")
+              )
+              raise
+
+          except urllib.error.URLError as error:
+              print("Discord connection error:", error.reason)
+              raise
+
           PY
