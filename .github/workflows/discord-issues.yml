@@ -1,0 +1,109 @@
+
+name: Discord Issue Notifications
+
+on:
+  issues:
+    types: [opened, closed, reopened]
+
+permissions:
+  issues: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send Discord notification
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_BUG_WEBHOOK }}
+          ACTION: ${{ github.event.action }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+          ACTOR: ${{ github.event.sender.login }}
+          STATE_REASON: ${{ github.event.issue.state_reason }}
+
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+
+          webhook = os.environ["WEBHOOK_URL"]
+          action = os.environ["ACTION"]
+          title = os.environ["ISSUE_TITLE"]
+          number = os.environ["ISSUE_NUMBER"]
+          url = os.environ["ISSUE_URL"]
+          author = os.environ["ISSUE_AUTHOR"]
+          actor = os.environ["ACTOR"]
+          reason = os.environ.get("STATE_REASON", "")
+
+          if not webhook:
+              raise SystemExit("Discord webhook secret is missing.")
+
+          if action == "opened":
+              heading = "🐛 NEW BUG REPORTED"
+              description = "A new issue has been reported."
+              color = 15158332
+
+          elif action == "closed":
+              if reason == "completed":
+                  heading = "✅ BUG FIXED"
+                  description = "This issue has been marked as completed."
+                  color = 3066993
+              elif reason == "not_planned":
+                  heading = "⚪ ISSUE CLOSED — NOT PLANNED"
+                  description = "This issue was closed without a planned fix."
+                  color = 9807270
+              else:
+                  heading = "🔒 ISSUE CLOSED"
+                  description = "This issue has been closed."
+                  color = 9807270
+
+          elif action == "reopened":
+              heading = "🔄 ISSUE REOPENED"
+              description = "This issue needs attention again."
+              color = 16753920
+
+          else:
+              raise SystemExit("Unsupported issue action.")
+
+          payload = {
+              "username": "TalentRoute GitHub Bot",
+              "embeds": [{
+                  "title": heading,
+                  "description": description,
+                  "color": color,
+                  "fields": [
+                      {
+                          "name": "Issue",
+                          "value": f"#{number} — {title}",
+                          "inline": False
+                      },
+                      {
+                          "name": "Reported by",
+                          "value": author,
+                          "inline": True
+                      },
+                      {
+                          "name": "Action by",
+                          "value": actor,
+                          "inline": True
+                      }
+                  ],
+                  "url": url,
+                  "footer": {"text": "TalentRoute • GitHub Issue Tracker"}
+              }]
+          }
+
+          request = urllib.request.Request(
+              webhook,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+
+          with urllib.request.urlopen(request, timeout=15) as response:
+              print("Discord notification sent:", response.status)
+          PY
