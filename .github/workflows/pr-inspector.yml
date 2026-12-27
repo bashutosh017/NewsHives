@@ -1,0 +1,306 @@
+
+name: PR Inspector - NewsHives
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-inspector-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+
+  # ==========================================
+  # 1. GO BACKEND INSPECTION
+  # ==========================================
+  go-checks:
+    name: Go Backend Inspection
+    runs-on: ubuntu-latest
+    if: hashFiles('backend/go/go.mod') != ''
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Install dependencies
+        working-directory: backend/go
+        run: go mod download
+
+      - name: Check Go formatting
+        working-directory: backend/go
+        shell: bash
+        run: |
+          unformatted=$(gofmt -l $(find . -name '*.go'))
+
+          if [ -n "$unformatted" ]; then
+            echo "Files requiring formatting:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+          echo "Go formatting passed."
+
+      - name: Run Go tests
+        working-directory: backend/go
+        run: go test -v ./...
+
+      - name: Run Go vet
+        working-directory: backend/go
+        run: go vet ./...
+
+  # ==========================================
+  # 2. PYTHON AI INSPECTION
+  # ==========================================
+  python-checks:
+    name: Python AI Inspection
+    runs-on: ubuntu-latest
+    if: hashFiles('backend/python/**/*.py') != ''
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+
+          if [ -f backend/python/requirements.txt ]; then
+            pip install -r backend/python/requirements.txt
+          fi
+
+          pip install pytest ruff
+
+      - name: Check Python formatting and lint
+        run: ruff check backend/python
+
+      - name: Check Python syntax
+        run: python -m compileall -q backend/python
+
+      - name: Run Python tests
+        shell: bash
+        run: |
+          if [ -d backend/python/tests ]; then
+            python -m pytest backend/python/tests -v
+          else
+            echo "No Python tests found. Skipping."
+          fi
+
+  # ==========================================
+  # 3. EXPO / TYPESCRIPT INSPECTION
+  # ==========================================
+  mobile-checks:
+    name: Mobile App Inspection
+    runs-on: ubuntu-latest
+    if: hashFiles('mobile/package.json') != ''
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Run ESLint
+        working-directory: mobile
+        run: npm run lint --if-present
+
+      - name: Run TypeScript checks
+        working-directory: mobile
+        run: npm run typecheck --if-present
+
+      - name: Run mobile tests
+        working-directory: mobile
+        run: CI=true npm run test --if-present
+
+  # ==========================================
+  # 4. DISCORD PR INSPECTOR REPORT
+  # ==========================================
+  discord-report:
+    name: PR Inspector Discord Report
+    runs-on: ubuntu-latest
+
+    needs:
+      - go-checks
+      - python-checks
+      - mobile-checks
+
+    if: always()
+
+    steps:
+      - name: Send inspection report to Discord
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_PR_WEBHOOK }}
+
+          GO_RESULT: ${{ needs.go-checks.result }}
+          PYTHON_RESULT: ${{ needs.python-checks.result }}
+          MOBILE_RESULT: ${{ needs.mobile-checks.result }}
+
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+          import urllib.error
+
+          webhook = os.environ.get("WEBHOOK_URL", "").strip()
+
+          if not webhook:
+              print("Discord webhook unavailable.")
+              print("This can happen with pull requests from forks.")
+              raise SystemExit(0)
+
+          results = {
+              "Go Backend": os.environ["GO_RESULT"],
+              "Python AI": os.environ["PYTHON_RESULT"],
+              "Mobile App": os.environ["MOBILE_RESULT"]
+          }
+
+          def display_status(result):
+              if result == "success":
+                  return "✅ PASSED"
+              if result == "failure":
+                  return "❌ FAILED"
+              if result == "cancelled":
+                  return "⚠️ CANCELLED"
+              return "⏭️ SKIPPED"
+
+          failed = any(
+              value in ("failure", "cancelled")
+              for value in results.values()
+          )
+
+          executed = any(
+              value in ("success", "failure", "cancelled")
+              for value in results.values()
+          )
+
+          if failed:
+              overall = "❌ INSPECTION FAILED"
+              color = 15158332
+          elif executed:
+              overall = "✅ INSPECTION PASSED"
+              color = 3066993
+          else:
+              overall = "⚪ NO CODE CHECKS AVAILABLE"
+              color = 9807270
+
+          fields = [
+              {
+                  "name": name,
+                  "value": display_status(result),
+                  "inline": True
+              }
+              for name, result in results.items()
+          ]
+
+          fields.extend([
+              {
+                  "name": "👤 Pull Request Author",
+                  "value": os.environ["PR_AUTHOR"],
+                  "inline": True
+              },
+              {
+                  "name": "🌿 Base Branch",
+                  "value": os.environ["BASE_BRANCH"],
+                  "inline": True
+              },
+              {
+                  "name": "🔀 Source Branch",
+                  "value": os.environ["HEAD_BRANCH"],
+                  "inline": True
+              }
+          ])
+
+          payload = {
+              "username": "PR Inspector",
+              "embeds": [{
+                  "title": overall,
+                  "description": (
+                      f"**PR #{os.environ['PR_NUMBER']}**\n"
+                      f"{os.environ['PR_TITLE']}"
+                  )[:4000],
+                  "url": os.environ["PR_URL"],
+                  "color": color,
+                  "fields": fields,
+                  "footer": {
+                      "text": "PR Inspector • NewsHives Code Quality"
+                  }
+              }],
+              "allowed_mentions": {
+                  "parse": []
+              }
+          }
+
+          request = urllib.request.Request(
+              webhook,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "NewsHives-PR-Inspector/1.0"
+              },
+              method="POST"
+          )
+
+          try:
+              with urllib.request.urlopen(
+                  request, timeout=20
+              ) as response:
+                  print("PR Inspector report sent.")
+                  print("Discord HTTP Status:", response.status)
+
+          except urllib.error.HTTPError as error:
+              print("Discord HTTP Error:", error.code)
+              print(
+                  error.read().decode(
+                      "utf-8", errors="replace"
+                  )
+              )
+              raise
+
+          except urllib.error.URLError as error:
+              print("Discord connection error:", error.reason)
+              raise
+
+          PY
