@@ -1,0 +1,204 @@
+
+name: Miss PRiya - Pull Request Manager
+
+on:
+  pull_request_target:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+      - converted_to_draft
+      - closed
+      - review_requested
+      - review_request_removed
+
+permissions:
+  pull-requests: read
+
+jobs:
+  notify:
+    name: Miss PRiya Discord Notification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send PR notification to Discord
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_PR_MANAGER_WEBHOOK }}
+
+          ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.event.sender.login }}
+
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          IS_MERGED: ${{ github.event.pull_request.merged }}
+
+          REVIEWER: ${{ github.event.requested_reviewer.login }}
+
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+          import urllib.error
+
+          webhook = os.environ.get("WEBHOOK_URL", "").strip()
+
+          if not webhook:
+              raise SystemExit(
+                  "ERROR: DISCORD_PR_MANAGER_WEBHOOK is missing."
+              )
+
+          action = os.environ["ACTION"]
+          number = os.environ["PR_NUMBER"]
+          title = os.environ["PR_TITLE"]
+          url = os.environ["PR_URL"]
+
+          author = os.environ["PR_AUTHOR"]
+          actor = os.environ["ACTOR"]
+
+          base = os.environ["BASE_BRANCH"]
+          head = os.environ["HEAD_BRANCH"]
+
+          is_draft = os.environ["IS_DRAFT"] == "true"
+          is_merged = os.environ["IS_MERGED"] == "true"
+
+          reviewer = os.environ.get("REVIEWER", "")
+
+          if action == "opened":
+              if is_draft:
+                  heading = "📝 NEW DRAFT PR"
+                  description = "A new draft pull request has been created."
+                  color = 9807270
+              else:
+                  heading = "🚀 NEW PULL REQUEST"
+                  description = "A new pull request is ready for the team."
+                  color = 5793266
+
+          elif action == "reopened":
+              heading = "🔄 PULL REQUEST REOPENED"
+              description = "This pull request has been reopened."
+              color = 16753920
+
+          elif action == "ready_for_review":
+              heading = "👀 READY FOR REVIEW"
+              description = "This pull request is ready for review."
+              color = 5793266
+
+          elif action == "converted_to_draft":
+              heading = "📝 CONVERTED TO DRAFT"
+              description = "This pull request has been converted to draft."
+              color = 9807270
+
+          elif action == "review_requested":
+              heading = "🔍 REVIEW REQUESTED"
+              description = "A reviewer has been requested."
+              color = 3447003
+
+          elif action == "review_request_removed":
+              heading = "↩️ REVIEW REQUEST REMOVED"
+              description = "A review request has been removed."
+              color = 9807270
+
+          elif action == "closed":
+              if is_merged:
+                  heading = "🎉 PULL REQUEST MERGED"
+                  description = "The pull request has been successfully merged."
+                  color = 3066993
+              else:
+                  heading = "🔒 PULL REQUEST CLOSED"
+                  description = "The pull request was closed without merging."
+                  color = 15158332
+
+          else:
+              raise SystemExit("Unsupported pull request action.")
+
+          fields = [
+              {
+                  "name": "🔀 Pull Request",
+                  "value": f"#{number} — {title[:900]}",
+                  "inline": False
+              },
+              {
+                  "name": "👤 Author",
+                  "value": author,
+                  "inline": True
+              },
+              {
+                  "name": "⚡ Action by",
+                  "value": actor,
+                  "inline": True
+              },
+              {
+                  "name": "🌿 Base Branch",
+                  "value": base,
+                  "inline": True
+              },
+              {
+                  "name": "🔧 Source Branch",
+                  "value": head,
+                  "inline": True
+              }
+          ]
+
+          if reviewer:
+              fields.append({
+                  "name": "👀 Requested Reviewer",
+                  "value": reviewer,
+                  "inline": True
+              })
+
+          payload = {
+              "username": "Miss PRiya",
+              "embeds": [{
+                  "title": heading,
+                  "description": description,
+                  "color": color,
+                  "fields": fields,
+                  "url": url,
+                  "footer": {
+                      "text": "Miss PRiya • NewsHives PR Manager"
+                  }
+              }],
+              "allowed_mentions": {
+                  "parse": []
+              }
+          }
+
+          request = urllib.request.Request(
+              webhook,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "NewsHives-Miss-PRiya/1.0"
+              },
+              method="POST"
+          )
+
+          try:
+              with urllib.request.urlopen(
+                  request, timeout=20
+              ) as response:
+                  print("Miss PRiya notification sent.")
+                  print("HTTP Status:", response.status)
+
+          except urllib.error.HTTPError as error:
+              print("Discord HTTP Error:", error.code)
+              print(
+                  error.read().decode(
+                      "utf-8", errors="replace"
+                  )
+              )
+              raise
+
+          except urllib.error.URLError as error:
+              print("Discord connection error:", error.reason)
+              raise
+
+          PY
