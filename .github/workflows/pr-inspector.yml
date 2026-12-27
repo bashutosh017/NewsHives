@@ -2,6 +2,11 @@
 name: PR Inspector - NewsHives
 
 on:
+  push:
+    branches:
+      - main
+      - develop
+
   pull_request:
     branches:
       - main
@@ -12,23 +17,68 @@ on:
       - reopened
       - ready_for_review
 
+  workflow_dispatch:
+
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: pr-inspector-${{ github.event.pull_request.number }}
+  group: pr-inspector-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
 
   # ==========================================
-  # 1. GO BACKEND INSPECTION
+  # 1. DETECT AVAILABLE PROJECT COMPONENTS
+  # ==========================================
+  detect:
+    name: Detect Project Components
+    runs-on: ubuntu-latest
+
+    outputs:
+      go: ${{ steps.detect.outputs.go }}
+      python: ${{ steps.detect.outputs.python }}
+      mobile: ${{ steps.detect.outputs.mobile }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect project files
+        id: detect
+        shell: bash
+        run: |
+          if [ -f backend/go/go.mod ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -d backend/python ] && find backend/python -type f -name '*.py' -print -quit | grep -q .; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -f mobile/package.json ]; then
+            echo "mobile=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mobile=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ==========================================
+  # 2. GO BACKEND INSPECTION
   # ==========================================
   go-checks:
     name: Go Backend Inspection
     runs-on: ubuntu-latest
-    if: hashFiles('backend/go/go.mod') != ''
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+
+    defaults:
+      run:
+        working-directory: backend/go
 
     steps:
       - name: Checkout repository
@@ -37,17 +87,17 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version-file: backend/go/go.mod
+          cache: true
+          cache-dependency-path: backend/go/go.sum
 
-      - name: Install dependencies
-        working-directory: backend/go
+      - name: Download dependencies
         run: go mod download
 
       - name: Check Go formatting
-        working-directory: backend/go
         shell: bash
         run: |
-          unformatted=$(gofmt -l $(find . -name '*.go'))
+          unformatted=$(find . -type f -name '*.go' -print0 | xargs -0 -r gofmt -l)
 
           if [ -n "$unformatted" ]; then
             echo "Files requiring formatting:"
@@ -58,20 +108,19 @@ jobs:
           echo "Go formatting passed."
 
       - name: Run Go tests
-        working-directory: backend/go
         run: go test -v ./...
 
       - name: Run Go vet
-        working-directory: backend/go
         run: go vet ./...
 
   # ==========================================
-  # 2. PYTHON AI INSPECTION
+  # 3. PYTHON AI INSPECTION
   # ==========================================
   python-checks:
     name: Python AI Inspection
     runs-on: ubuntu-latest
-    if: hashFiles('backend/python/**/*.py') != ''
+    needs: detect
+    if: needs.detect.outputs.python == 'true'
 
     steps:
       - name: Checkout repository
@@ -93,11 +142,11 @@ jobs:
 
           pip install pytest ruff
 
-      - name: Check Python formatting and lint
-        run: ruff check backend/python
-
       - name: Check Python syntax
         run: python -m compileall -q backend/python
+
+      - name: Run Ruff
+        run: ruff check backend/python
 
       - name: Run Python tests
         shell: bash
@@ -109,12 +158,17 @@ jobs:
           fi
 
   # ==========================================
-  # 3. EXPO / TYPESCRIPT INSPECTION
+  # 4. EXPO / TYPESCRIPT INSPECTION
   # ==========================================
   mobile-checks:
     name: Mobile App Inspection
     runs-on: ubuntu-latest
-    if: hashFiles('mobile/package.json') != ''
+    needs: detect
+    if: needs.detect.outputs.mobile == 'true'
+
+    defaults:
+      run:
+        working-directory: mobile
 
     steps:
       - name: Checkout repository
@@ -126,7 +180,7 @@ jobs:
           node-version: '22'
 
       - name: Install mobile dependencies
-        working-directory: mobile
+        shell: bash
         run: |
           if [ -f package-lock.json ]; then
             npm ci
@@ -135,36 +189,37 @@ jobs:
           fi
 
       - name: Run ESLint
-        working-directory: mobile
         run: npm run lint --if-present
 
       - name: Run TypeScript checks
-        working-directory: mobile
         run: npm run typecheck --if-present
 
       - name: Run mobile tests
-        working-directory: mobile
-        run: CI=true npm run test --if-present
+        run: npm run test --if-present
+        env:
+          CI: true
 
   # ==========================================
-  # 4. DISCORD PR INSPECTOR REPORT
+  # 5. DISCORD PR INSPECTOR REPORT
   # ==========================================
   discord-report:
     name: PR Inspector Discord Report
     runs-on: ubuntu-latest
 
     needs:
+      - detect
       - go-checks
       - python-checks
       - mobile-checks
 
-    if: always()
+    if: always() && github.event_name == 'pull_request'
 
     steps:
       - name: Send inspection report to Discord
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_PR_WEBHOOK }}
 
+          DETECT_RESULT: ${{ needs.detect.result }}
           GO_RESULT: ${{ needs.go-checks.result }}
           PYTHON_RESULT: ${{ needs.python-checks.result }}
           MOBILE_RESULT: ${{ needs.mobile-checks.result }}
@@ -206,9 +261,12 @@ jobs:
                   return "⚠️ CANCELLED"
               return "⏭️ SKIPPED"
 
-          failed = any(
-              value in ("failure", "cancelled")
-              for value in results.values()
+          failed = (
+              os.environ["DETECT_RESULT"] == "failure"
+              or any(
+                  value in ("failure", "cancelled")
+                  for value in results.values()
+              )
           )
 
           executed = any(
@@ -284,19 +342,13 @@ jobs:
           )
 
           try:
-              with urllib.request.urlopen(
-                  request, timeout=20
-              ) as response:
+              with urllib.request.urlopen(request, timeout=20) as response:
                   print("PR Inspector report sent.")
                   print("Discord HTTP Status:", response.status)
 
           except urllib.error.HTTPError as error:
               print("Discord HTTP Error:", error.code)
-              print(
-                  error.read().decode(
-                      "utf-8", errors="replace"
-                  )
-              )
+              print(error.read().decode("utf-8", errors="replace"))
               raise
 
           except urllib.error.URLError as error:
