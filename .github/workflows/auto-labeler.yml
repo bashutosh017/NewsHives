@@ -1,0 +1,175 @@
+
+name: Miss Labelina - Automatic Label Manager
+
+on:
+  issues:
+    types: [opened, edited]
+
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  issues: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  label-manager:
+    name: Miss Labelina
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Let Miss Labelina organize the repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const isPR = context.eventName === "pull_request";
+            const item = isPR
+              ? context.payload.pull_request
+              : context.payload.issue;
+
+            const number = item.number;
+
+            const definitions = {
+              frontend: ["1D76DB", "Mobile and frontend development"],
+              backend: ["0052CC", "Go backend development"],
+              "python-ai": ["7057FF", "Python and AI development"],
+              database: ["0E8A16", "Database and migrations"],
+              bug: ["D73A4A", "Bug or defect"],
+              enhancement: ["A2EEEF", "Feature or improvement"],
+              documentation: ["0075CA", "Documentation"],
+              "priority-high": ["B60205", "High priority"],
+              "priority-medium": ["FBCA04", "Medium priority"],
+              "priority-low": ["C5DEF5", "Low priority"]
+            };
+
+            // Miss Labelina creates any missing labels.
+            for (const [name, [color, description]] of Object.entries(definitions)) {
+              try {
+                await github.rest.issues.getLabel({
+                  owner, repo, name
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+
+                await github.rest.issues.createLabel({
+                  owner, repo, name, color, description
+                });
+
+                console.log(`Miss Labelina created: ${name}`);
+              }
+            }
+
+            const detected = new Set();
+
+            const text = [
+              item.title || "",
+              item.body || ""
+            ].join(" ").toLowerCase();
+
+            // Identify task type from text.
+            if (/\b(bug|error|crash|broken|fix|failure)\b/.test(text)) {
+              detected.add("bug");
+            }
+
+            if (/\b(feature|enhancement|improvement|implement)\b/.test(text)) {
+              detected.add("enhancement");
+            }
+
+            if (/\b(documentation|readme|docs)\b/.test(text)) {
+              detected.add("documentation");
+            }
+
+            // Identify priority only when explicitly indicated.
+            if (/\b(priority[- :]+high|urgent|critical)\b/.test(text)) {
+              detected.add("priority-high");
+            } else if (/\b(priority[- :]+medium)\b/.test(text)) {
+              detected.add("priority-medium");
+            } else if (/\b(priority[- :]+low)\b/.test(text)) {
+              detected.add("priority-low");
+            }
+
+            // For PRs, inspect changed file paths.
+            if (isPR) {
+              const files = await github.paginate(
+                github.rest.pulls.listFiles,
+                {
+                  owner,
+                  repo,
+                  pull_number: number,
+                  per_page: 100
+                }
+              );
+
+              for (const file of files) {
+                const path = file.filename.toLowerCase();
+
+                if (path.startsWith("mobile/")) {
+                  detected.add("frontend");
+                }
+
+                if (path.startsWith("backend/go/")) {
+                  detected.add("backend");
+                }
+
+                if (path.startsWith("backend/python/")) {
+                  detected.add("python-ai");
+                }
+
+                if (
+                  path.endsWith(".sql") ||
+                  path.includes("migration") ||
+                  path.includes("database") ||
+                  path.includes("schema")
+                ) {
+                  detected.add("database");
+                }
+
+                if (
+                  path.startsWith("docs/") ||
+                  path.endsWith(".md")
+                ) {
+                  detected.add("documentation");
+                }
+              }
+            } else {
+              // For Issues, use explicit module keywords.
+              if (/\b(frontend|mobile|expo|react native)\b/.test(text)) {
+                detected.add("frontend");
+              }
+
+              if (/\b(backend|golang|go api|go server)\b/.test(text)) {
+                detected.add("backend");
+              }
+
+              if (/\b(python|machine learning|ai pipeline|summarization)\b/.test(text)) {
+                detected.add("python-ai");
+              }
+
+              if (/\b(database|postgresql|postgres|sql|migration)\b/.test(text)) {
+                detected.add("database");
+              }
+            }
+
+            // Apply detected labels without removing existing labels.
+            if (detected.size > 0) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: number,
+                labels: [...detected]
+              });
+
+              console.log(
+                `Miss Labelina organized #${number}:`,
+                [...detected]
+              );
+            } else {
+              console.log(
+                `Miss Labelina found no matching labels for #${number}.`
+              );
+            }
